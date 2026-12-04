@@ -97,6 +97,20 @@ def create_app(
         was_present = svc.reset_guard(container_name)
         return {"container": container_name, "reset": was_present}
 
+    @app.post("/prune")
+    def prune_resources(
+        dry_run: bool | None = Query(default=None),
+        svc: RemediationService = Depends(get_service),
+    ) -> dict[str, object]:
+        report = svc.run_prune(dry_run=dry_run)
+        return {
+            "dry_run": report.dry_run,
+            "containers_deleted": report.containers_deleted,
+            "images_deleted": report.images_deleted,
+            "space_reclaimed_bytes": report.space_reclaimed_bytes,
+            "detail": report.detail,
+        }
+
     @app.post("/webhook", response_model=WebhookResponse)
     def webhook(
         payload: AlertmanagerWebhook,
