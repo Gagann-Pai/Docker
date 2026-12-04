@@ -15,6 +15,7 @@ from app.config import Settings
 from app.guard import CrashLoopGuard
 from app.metrics import MetricsRecorder
 from app.models import ActionOutcome, AlertItem, AlertmanagerWebhook, WebhookResponse
+from app.pruner import PruneReport, SafeDockerPruner
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +29,7 @@ class RemediationService:
         metrics: MetricsRecorder,
         docker_client: docker.DockerClient | None = None,
         guard: CrashLoopGuard | None = None,
+        pruner: SafeDockerPruner | None = None,
     ) -> None:
         self.settings = settings
         self.metrics = metrics
@@ -41,6 +43,7 @@ class RemediationService:
             stable_reset_seconds=settings.stable_reset_seconds,
             state_file_path=settings.state_file_path,
         )
+        self.pruner = pruner or SafeDockerPruner(prune_until_hours=settings.prune_until_hours)
         self._lock = threading.Lock()
         self._history: deque[ActionOutcome] = deque(maxlen=settings.history_limit)
         self.metrics.set_quarantined_count(self.guard.quarantined_count())
@@ -98,6 +101,11 @@ class RemediationService:
         reset = self.guard.reset_container(container_name)
         self.metrics.set_quarantined_count(self.guard.quarantined_count())
         return reset
+
+    def run_prune(self, dry_run: bool | None = None) -> PruneReport:
+        """Execute safe Docker pruning via SafeDockerPruner."""
+        effective_dry_run = self.settings.dry_run if dry_run is None else dry_run
+        return self.pruner.prune(self.get_docker_client(), dry_run=effective_dry_run)
 
     @staticmethod
     def _extract_running_uptime_seconds(container: Any) -> float | None:
@@ -297,6 +305,15 @@ class RemediationService:
                 dry_run=self.settings.dry_run,
             )
 
+        if requested_action in ("prune_logs", "prune_resources"):
+            return self._execute_prune_action(
+                alertname=alertname,
+                alert_status=alert_status,
+                container_name=container_name,
+                correlation_id=correlation_id,
+                log_ctx=log_ctx,
+            )
+
         attrs: dict[str, Any] = getattr(container, "attrs", None) or {}
         state: dict[str, Any] = attrs.get("State", {})
         if getattr(container, "status", "") == "restarting" or state.get("Restarting") is True:
@@ -376,4 +393,39 @@ class RemediationService:
             result="success",
             detail=f"Restarted container '{container_name}' (backoff: {backoff:.0f}s)",
             dry_run=False,
+        )
+
+    def _execute_prune_action(
+        self,
+        alertname: str,
+        alert_status: str,
+        container_name: str,
+        correlation_id: str,
+        log_ctx: dict[str, Any],
+    ) -> ActionOutcome:
+        try:
+            report = self.run_prune(dry_run=self.settings.dry_run)
+        except DockerException as exc:
+            logger.error("Safe prune action failed", extra={**log_ctx, "error": str(exc)})
+            return ActionOutcome(
+                correlation_id=correlation_id,
+                alertname=alertname,
+                status=alert_status,
+                container=container_name,
+                action="prune_logs",
+                result="failed",
+                detail=str(exc),
+                dry_run=self.settings.dry_run,
+            )
+
+        result = "dry_run" if report.dry_run else "success"
+        return ActionOutcome(
+            correlation_id=correlation_id,
+            alertname=alertname,
+            status=alert_status,
+            container=container_name,
+            action="prune_logs",
+            result=result,
+            detail=report.detail,
+            dry_run=report.dry_run,
         )

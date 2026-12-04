@@ -1,9 +1,18 @@
+x-logging: &default-logging
+  driver: "json-file"
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   cadvisor:
     image: ghcr.io/google/cadvisor:v0.61.1
     container_name: cadvisor
     restart: unless-stopped
     privileged: true
+    logging: *default-logging
+    labels:
+      autoheal.protected: "true"
     ports:
       - "${CADVISOR_PORT:-8080}:8080"
     volumes:
@@ -27,6 +36,9 @@ services:
     image: prom/prometheus:v3.16.0
     container_name: prometheus
     restart: unless-stopped
+    logging: *default-logging
+    labels:
+      autoheal.protected: "true"
     ports:
       - "${PROMETHEUS_PORT:-9090}:9090"
     command:
@@ -54,6 +66,9 @@ services:
     image: prom/alertmanager:v0.34.0
     container_name: alertmanager
     restart: unless-stopped
+    logging: *default-logging
+    labels:
+      autoheal.protected: "true"
     ports:
       - "${ALERTMANAGER_PORT:-9093}:9093"
     command:
@@ -78,6 +93,9 @@ services:
     image: docker-self-healing-remediation-engine:0.1.0
     container_name: remediation-engine
     restart: unless-stopped
+    logging: *default-logging
+    labels:
+      autoheal.protected: "true"
     group_add:
       - "${DOCKER_GID:-0}"
     ports:
@@ -110,6 +128,9 @@ services:
     image: grafana/grafana:12.4.16
     container_name: grafana
     restart: unless-stopped
+    logging: *default-logging
+    labels:
+      autoheal.protected: "true"
     ports:
       - "${GRAFANA_PORT:-3000}:3000"
     environment:
@@ -148,4 +169,3 @@ volumes:
     name: grafana_data
   remediation_data:
     name: remediation_data
-
