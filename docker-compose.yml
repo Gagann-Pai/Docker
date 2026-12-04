@@ -71,6 +71,41 @@ services:
     networks:
       - monitoring
 
+  remediation-engine:
+    build:
+      context: ./remediation-engine
+      dockerfile: Dockerfile
+    image: docker-self-healing-remediation-engine:0.1.0
+    container_name: remediation-engine
+    restart: unless-stopped
+    group_add:
+      - "${DOCKER_GID:-0}"
+    ports:
+      - "${REMEDIATION_PORT:-8000}:8000"
+    environment:
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - DRY_RUN=${DRY_RUN:-false}
+      - AUTOHEAL_LABEL=${AUTOHEAL_LABEL:-autoheal.enable}
+      - MAX_RESTARTS=${MAX_RESTARTS:-3}
+      - RESTART_WINDOW_SECONDS=${RESTART_WINDOW_SECONDS:-300}
+      - BACKOFF_BASE_SECONDS=${BACKOFF_BASE_SECONDS:-15}
+      - BACKOFF_MAX_SECONDS=${BACKOFF_MAX_SECONDS:-300}
+      - QUARANTINE_COOLDOWN_SECONDS=${QUARANTINE_COOLDOWN_SECONDS:-900}
+      - STABLE_RESET_SECONDS=${STABLE_RESET_SECONDS:-600}
+      - STATE_FILE_PATH=${STATE_FILE_PATH:-/data/guard_state.json}
+      - PRUNE_UNTIL_HOURS=${PRUNE_UNTIL_HOURS:-1}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - remediation_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)\" || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - monitoring
+
   grafana:
     image: grafana/grafana:12.4.16
     container_name: grafana
@@ -111,4 +146,6 @@ volumes:
     name: alertmanager_data
   grafana_data:
     name: grafana_data
+  remediation_data:
+    name: remediation_data
 
