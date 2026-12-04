@@ -1,0 +1,17 @@
+global:
+  resolve_timeout: 1m
+
+route:
+  receiver: "remediation-engine"
+  group_by: ["alertname", "name"]
+  group_wait: 5s
+  group_interval: 15s
+  repeat_interval: 2m
+
+receivers:
+  - name: "remediation-engine"
+    webhook_configs:
+      - url: "http://remediation-engine:8000/webhook"
+        send_resolved: true
+        max_alerts: 0
+
