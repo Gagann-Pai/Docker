@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches: ["main", "feature/**"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  lint-and-test:
+    name: Lint, Unit Tests & Coverage
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: remediation-engine
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: remediation-engine/requirements-dev.txt
+
+      - name: Install dependencies
+        run: python -m pip install --upgrade pip && pip install -r requirements-dev.txt
+
+      - name: Run ruff lint and format checks
+        run: |
+          ruff check app tests
+          ruff format --check app tests
+
+      - name: Run pytest with coverage
+        run: pytest -v --cov=app --cov-report=term-missing --cov-fail-under=80
+
+  validate-configs-and-build:
+    name: Validate Compose, Prometheus Rules, Alertmanager & Docker Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Create .env from .env.example
+        run: cp .env.example .env
+
+      - name: Validate docker-compose.yml
+        run: docker compose --profile demo config --quiet
+
+      - name: Validate Prometheus alert rules with promtool
+        run: |
+          docker run --rm --entrypoint promtool \
+            -v "${{ github.workspace }}/prometheus/rules:/rules:ro" \
+            prom/prometheus:v3.16.0 check rules /rules/alerts.yml
+
+      - name: Validate Alertmanager config with amtool
+        run: |
+          docker run --rm --entrypoint amtool \
+            -v "${{ github.workspace }}/alertmanager:/etc/alertmanager:ro" \
+            prom/alertmanager:v0.34.0 check-config /etc/alertmanager/alertmanager.yml
+
+      - name: Build remediation-engine Docker image
+        run: docker build -t remediation-engine:ci ./remediation-engine
+

@@ -70,7 +70,9 @@ class CrashLoopGuard:
                 for name, data in raw.items():
                     if isinstance(data, dict):
                         self._states[name] = ContainerGuardState(
-                            restart_timestamps=[float(ts) for ts in data.get("restart_timestamps", [])],
+                            restart_timestamps=[
+                                float(ts) for ts in data.get("restart_timestamps", [])
+                            ],
                             last_attempt_at=data.get("last_attempt_at"),
                             backoff_until=data.get("backoff_until"),
                             quarantined_at=data.get("quarantined_at"),
@@ -170,7 +172,8 @@ class CrashLoopGuard:
             self._prune_window(state, now)
 
             if state.quarantined_at is not None:
-                remaining = max(0.0, self.quarantine_cooldown_seconds - (now - state.quarantined_at))
+                elapsed = now - state.quarantined_at
+                remaining = max(0.0, self.quarantine_cooldown_seconds - elapsed)
                 return GuardDecision(
                     allowed=False,
                     reason="quarantined",
@@ -187,8 +190,7 @@ class CrashLoopGuard:
                     allowed=False,
                     reason="backoff_active",
                     detail=(
-                        f"Exponential backoff active for '{container}' "
-                        f"({remaining:.1f}s remaining)"
+                        f"Exponential backoff active for '{container}' ({remaining:.1f}s remaining)"
                     ),
                     retry_after_seconds=remaining,
                 )
@@ -301,4 +303,3 @@ class CrashLoopGuard:
                     ),
                 }
             return snapshot
-

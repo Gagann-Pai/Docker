@@ -73,4 +73,3 @@ class HealthResponse(BaseModel):
     dry_run: bool
     uptime_seconds: float
     details: dict[str, Any] = Field(default_factory=dict)
-

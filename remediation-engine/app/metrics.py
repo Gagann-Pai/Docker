@@ -74,4 +74,3 @@ class MetricsRecorder:
     def render(self) -> bytes:
         """Render all metrics in Prometheus text exposition format."""
         return generate_latest(self.registry)
-
