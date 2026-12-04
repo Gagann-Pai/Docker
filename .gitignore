@@ -1,0 +1,28 @@
+# Environment & Secrets
+.env
+.env.local
+.env.*.local
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.coverage
+htmlcov/
+.ruff_cache/
+
+# Data & Logs
+*.log
+*.tmp
+remediation-engine/data/
+guard_state.json
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
