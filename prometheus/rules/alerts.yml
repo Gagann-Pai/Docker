@@ -1,0 +1,64 @@
+groups:
+  - name: docker_container_alerts
+    rules:
+      - alert: ContainerDown
+        expr: (time() - max by (name) (container_last_seen{name!=""})) > 30
+        for: 15s
+        labels:
+          severity: critical
+          remediation: restart
+        annotations:
+          summary: "Container {{ $labels.name }} is down"
+          description: "Container {{ $labels.name }} has not been seen by cAdvisor for more than 30 seconds (last seen {{ $value | printf \"%.0f\" }}s ago)."
+
+      - alert: HighCPU
+        expr: sum by (name) (rate(container_cpu_usage_seconds_total{name!=""}[1m])) * 100 > 80
+        for: 1m
+        labels:
+          severity: warning
+          remediation: restart
+        annotations:
+          summary: "High CPU usage on container {{ $labels.name }}"
+          description: "Container {{ $labels.name }} CPU usage is {{ $value | printf \"%.1f\" }}% (threshold: 80%)."
+
+      - alert: HighMemory
+        expr: >
+          (
+            (max by (name) (container_memory_working_set_bytes{name!=""}) / (max by (name) (container_spec_memory_limit_bytes{name!=""}) > 0)) * 100 > 85
+          )
+          or
+          (
+            (max by (name) (container_spec_memory_limit_bytes{name!=""}) == 0)
+            and
+            (max by (name) (container_memory_working_set_bytes{name!=""}) > 1073741824)
+          )
+        for: 1m
+        labels:
+          severity: warning
+          remediation: restart
+        annotations:
+          summary: "High memory usage on container {{ $labels.name }}"
+          description: "Container {{ $labels.name }} is exceeding memory threshold (working set limit >85% or >1GiB without limit)."
+
+      - alert: ContainerOOMOrRestart
+        expr: >
+          (sum by (name) (increase(container_oom_events_total{name!=""}[5m])) > 0)
+          or
+          (max by (name) (changes(container_start_time_seconds{name!=""}[5m])) >= 2)
+        for: 0s
+        labels:
+          severity: critical
+          remediation: restart
+        annotations:
+          summary: "OOM kill or frequent restarts on container {{ $labels.name }}"
+          description: "Container {{ $labels.name }} experienced an OOM event or restarted multiple times within 5 minutes."
+
+      - alert: HighDiskIO
+        expr: sum by (name) (rate(container_fs_writes_bytes_total{name!=""}[1m]) + rate(container_fs_reads_bytes_total{name!=""}[1m])) > 10485760
+        for: 30s
+        labels:
+          severity: warning
+          remediation: prune_logs
+        annotations:
+          summary: "High disk I/O on container {{ $labels.name }}"
+          description: "Container {{ $labels.name }} disk I/O is {{ $value | humanize }}B/s (threshold: 10 MiB/s)."

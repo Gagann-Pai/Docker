@@ -36,6 +36,7 @@ services:
       - "--web.enable-lifecycle"
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/rules:/etc/prometheus/rules:ro
       - prometheus_data:/prometheus
     depends_on:
       cadvisor:
@@ -46,6 +47,27 @@ services:
       timeout: 5s
       retries: 5
       start_period: 15s
+    networks:
+      - monitoring
+
+  alertmanager:
+    image: prom/alertmanager:v0.34.0
+    container_name: alertmanager
+    restart: unless-stopped
+    ports:
+      - "${ALERTMANAGER_PORT:-9093}:9093"
+    command:
+      - "--config.file=/etc/alertmanager/alertmanager.yml"
+      - "--storage.path=/alertmanager"
+    volumes:
+      - ./alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager_data:/alertmanager
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:9093/-/healthy || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
     networks:
       - monitoring
 
@@ -85,6 +107,8 @@ networks:
 volumes:
   prometheus_data:
     name: prometheus_data
+  alertmanager_data:
+    name: alertmanager_data
   grafana_data:
     name: grafana_data
 
