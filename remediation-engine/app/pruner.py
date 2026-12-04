@@ -59,7 +59,9 @@ class SafeDockerPruner:
                 != "true"
             ]
             dangling_images = client.images.list(filters=image_filters)
-            dangling_ids = [getattr(img, "short_id", getattr(img, "id", "")) for img in dangling_images]
+            dangling_ids = [
+                getattr(img, "short_id", getattr(img, "id", "")) for img in dangling_images
+            ]
             detail = (
                 f"DRY_RUN: would prune up to {len(candidate_names)} stopped container(s) "
                 f"and {len(dangling_ids)} dangling image(s)"
@@ -90,8 +92,7 @@ class SafeDockerPruner:
         containers_deleted: list[str] = container_res.get("ContainersDeleted") or []
         raw_images: list[dict[str, str]] = image_res.get("ImagesDeleted") or []
         images_deleted = [
-            entry.get("Deleted") or entry.get("Untagged") or str(entry)
-            for entry in raw_images
+            entry.get("Deleted") or entry.get("Untagged") or str(entry) for entry in raw_images
         ]
         reclaimed = int(container_res.get("SpaceReclaimed") or 0) + int(
             image_res.get("SpaceReclaimed") or 0
@@ -117,4 +118,3 @@ class SafeDockerPruner:
             space_reclaimed_bytes=reclaimed,
             detail=detail,
         )
-

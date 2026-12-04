@@ -330,7 +330,10 @@ class RemediationService:
             )
 
         if self.settings.dry_run:
-            logger.info("DRY_RUN enabled: would evaluate guard and restart container", extra=log_ctx)
+            logger.info(
+                "DRY_RUN enabled: would evaluate guard and restart container",
+                extra=log_ctx,
+            )
             return ActionOutcome(
                 correlation_id=correlation_id,
                 alertname=alertname,

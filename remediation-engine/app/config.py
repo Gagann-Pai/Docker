@@ -21,7 +21,10 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    log_level: str = Field(default="INFO", description="Logging level (DEBUG, INFO, WARNING, ERROR)")
+    log_level: str = Field(
+        default="INFO",
+        description="Logging level (DEBUG, INFO, WARNING, ERROR)",
+    )
     dry_run: bool = Field(default=False, description="If true, log actions without mutating Docker")
     autoheal_label: str = Field(default="autoheal.enable", description="Opt-in container label key")
     protected_containers: tuple[str, ...] = (
@@ -105,4 +108,3 @@ def configure_logging(level: str = "INFO") -> None:
     handler.setFormatter(JsonLogFormatter())
     root.handlers.clear()
     root.addHandler(handler)
-

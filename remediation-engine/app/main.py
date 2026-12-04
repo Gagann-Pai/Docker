@@ -5,10 +5,11 @@ from __future__ import annotations
 import logging
 import time
 import uuid
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import AsyncIterator
+from typing import Annotated
 
-from fastapi import Depends, FastAPI, Query, Response
+from fastapi import Depends, FastAPI, Query, Request, Response
 
 from app.config import Settings, configure_logging
 from app.metrics import MetricsRecorder
@@ -16,6 +17,14 @@ from app.models import ActionOutcome, AlertmanagerWebhook, HealthResponse, Webho
 from app.remediator import RemediationService
 
 logger = logging.getLogger(__name__)
+
+
+def get_service(request: Request) -> RemediationService:
+    """Dependency returning the active RemediationService from app state."""
+    return request.app.state.service
+
+
+ServiceDep = Annotated[RemediationService, Depends(get_service)]
 
 
 def create_app(
@@ -45,7 +54,9 @@ def create_app(
     app = FastAPI(
         title="Docker Auto-Remediation Engine",
         version="0.1.0",
-        description="Receives Alertmanager webhooks and executes guarded Docker container recovery.",
+        description=(
+            "Receives Alertmanager webhooks and executes guarded Docker container recovery."
+        ),
         lifespan=lifespan,
     )
     app.state.settings = resolved_settings
@@ -53,11 +64,8 @@ def create_app(
     app.state.service = resolved_service
     app.state.started_at = started_at
 
-    def get_service() -> RemediationService:
-        return app.state.service
-
     @app.get("/health", response_model=HealthResponse)
-    def health(svc: RemediationService = Depends(get_service)) -> HealthResponse:
+    def health(svc: ServiceDep) -> HealthResponse:
         docker_ok = svc.ping_docker()
         return HealthResponse(
             status="healthy" if docker_ok else "degraded",
@@ -76,13 +84,13 @@ def create_app(
 
     @app.get("/history", response_model=list[ActionOutcome])
     def history(
-        limit: int = Query(default=50, ge=1, le=500),
-        svc: RemediationService = Depends(get_service),
+        svc: ServiceDep,
+        limit: Annotated[int, Query(ge=1, le=500)] = 50,
     ) -> list[ActionOutcome]:
         return svc.get_history(limit=limit)
 
     @app.get("/quarantine")
-    def quarantine_status(svc: RemediationService = Depends(get_service)) -> dict[str, object]:
+    def quarantine_status(svc: ServiceDep) -> dict[str, object]:
         snapshot = svc.get_guard_snapshot()
         return {
             "quarantined_count": svc.guard.quarantined_count(),
@@ -92,15 +100,15 @@ def create_app(
     @app.post("/quarantine/{container_name}/reset")
     def reset_quarantine(
         container_name: str,
-        svc: RemediationService = Depends(get_service),
+        svc: ServiceDep,
     ) -> dict[str, object]:
         was_present = svc.reset_guard(container_name)
         return {"container": container_name, "reset": was_present}
 
     @app.post("/prune")
     def prune_resources(
-        dry_run: bool | None = Query(default=None),
-        svc: RemediationService = Depends(get_service),
+        svc: ServiceDep,
+        dry_run: Annotated[bool | None, Query()] = None,
     ) -> dict[str, object]:
         report = svc.run_prune(dry_run=dry_run)
         return {
@@ -114,7 +122,7 @@ def create_app(
     @app.post("/webhook", response_model=WebhookResponse)
     def webhook(
         payload: AlertmanagerWebhook,
-        svc: RemediationService = Depends(get_service),
+        svc: ServiceDep,
     ) -> WebhookResponse:
         correlation_id = str(uuid.uuid4())
         logger.info(
@@ -131,4 +139,3 @@ def create_app(
 
 
 app = create_app()
-
