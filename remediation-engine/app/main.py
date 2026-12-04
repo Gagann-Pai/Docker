@@ -64,6 +64,7 @@ def create_app(
             docker_connected=docker_ok,
             dry_run=svc.settings.dry_run,
             uptime_seconds=round(time.monotonic() - app.state.started_at, 2),
+            details={"quarantined_containers": svc.guard.quarantined_count()},
         )
 
     @app.get("/metrics")
@@ -79,6 +80,22 @@ def create_app(
         svc: RemediationService = Depends(get_service),
     ) -> list[ActionOutcome]:
         return svc.get_history(limit=limit)
+
+    @app.get("/quarantine")
+    def quarantine_status(svc: RemediationService = Depends(get_service)) -> dict[str, object]:
+        snapshot = svc.get_guard_snapshot()
+        return {
+            "quarantined_count": svc.guard.quarantined_count(),
+            "containers": snapshot,
+        }
+
+    @app.post("/quarantine/{container_name}/reset")
+    def reset_quarantine(
+        container_name: str,
+        svc: RemediationService = Depends(get_service),
+    ) -> dict[str, object]:
+        was_present = svc.reset_guard(container_name)
+        return {"container": container_name, "reset": was_present}
 
     @app.post("/webhook", response_model=WebhookResponse)
     def webhook(

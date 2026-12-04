@@ -5,12 +5,14 @@ from __future__ import annotations
 import logging
 import threading
 from collections import deque
+from datetime import datetime, timezone
 from typing import Any
 
 import docker
 from docker.errors import APIError, DockerException, NotFound
 
 from app.config import Settings
+from app.guard import CrashLoopGuard
 from app.metrics import MetricsRecorder
 from app.models import ActionOutcome, AlertItem, AlertmanagerWebhook, WebhookResponse
 
@@ -25,12 +27,23 @@ class RemediationService:
         settings: Settings,
         metrics: MetricsRecorder,
         docker_client: docker.DockerClient | None = None,
+        guard: CrashLoopGuard | None = None,
     ) -> None:
         self.settings = settings
         self.metrics = metrics
         self._docker_client = docker_client
+        self.guard = guard or CrashLoopGuard(
+            max_restarts=settings.max_restarts,
+            window_seconds=settings.restart_window_seconds,
+            backoff_base_seconds=settings.backoff_base_seconds,
+            backoff_max_seconds=settings.backoff_max_seconds,
+            quarantine_cooldown_seconds=settings.quarantine_cooldown_seconds,
+            stable_reset_seconds=settings.stable_reset_seconds,
+            state_file_path=settings.state_file_path,
+        )
         self._lock = threading.Lock()
         self._history: deque[ActionOutcome] = deque(maxlen=settings.history_limit)
+        self.metrics.set_quarantined_count(self.guard.quarantined_count())
 
     def get_docker_client(self) -> docker.DockerClient:
         """Return an active Docker client, connecting lazily if needed."""
@@ -75,6 +88,41 @@ class RemediationService:
         items.reverse()
         return items[: max(1, limit)]
 
+    def get_guard_snapshot(self) -> dict[str, dict[str, Any]]:
+        """Return current CrashLoopGuard state and refresh the quarantined gauge."""
+        self.metrics.set_quarantined_count(self.guard.quarantined_count())
+        return self.guard.get_snapshot()
+
+    def reset_guard(self, container_name: str) -> bool:
+        """Reset CrashLoopGuard state for a specific container."""
+        reset = self.guard.reset_container(container_name)
+        self.metrics.set_quarantined_count(self.guard.quarantined_count())
+        return reset
+
+    @staticmethod
+    def _extract_running_uptime_seconds(container: Any) -> float | None:
+        """Return container running uptime in seconds if currently running."""
+        attrs: dict[str, Any] = getattr(container, "attrs", None) or {}
+        state: dict[str, Any] = attrs.get("State", {})
+        if getattr(container, "status", "") != "running" and not state.get("Running"):
+            return None
+        started_raw = state.get("StartedAt")
+        if not started_raw or not isinstance(started_raw, str):
+            return None
+        try:
+            normalized = started_raw.replace("Z", "+00:00")
+            if "." in normalized:
+                head, tail = normalized.split(".", 1)
+                tz_idx = max(tail.find("+"), tail.find("-"))
+                if tz_idx != -1:
+                    frac = tail[:tz_idx][:6]
+                    tz = tail[tz_idx:]
+                    normalized = f"{head}.{frac}{tz}"
+            started_dt = datetime.fromisoformat(normalized)
+            return max(0.0, (datetime.now(tz=timezone.utc) - started_dt).total_seconds())
+        except ValueError:
+            return None
+
     def _record_outcome(self, outcome: ActionOutcome) -> ActionOutcome:
         with self._lock:
             self._history.append(outcome)
@@ -83,6 +131,7 @@ class RemediationService:
             action=outcome.action,
             result=outcome.result,
         )
+        self.metrics.set_quarantined_count(self.guard.quarantined_count())
         return outcome
 
     def handle_webhook(self, payload: AlertmanagerWebhook, correlation_id: str) -> WebhookResponse:
@@ -120,6 +169,8 @@ class RemediationService:
         }
 
         if alert.status == "resolved":
+            if container_name:
+                self.guard.mark_resolved(container_name)
             logger.info("Alert resolved; no remediation action needed", extra=log_ctx)
             return ActionOutcome(
                 correlation_id=correlation_id,
@@ -205,7 +256,10 @@ class RemediationService:
                 dry_run=self.settings.dry_run,
             )
         except DockerException as exc:
-            logger.error("Docker API error while inspecting container", extra={**log_ctx, "error": str(exc)})
+            logger.error(
+                "Docker API error while inspecting container",
+                extra={**log_ctx, "error": str(exc)},
+            )
             return ActionOutcome(
                 correlation_id=correlation_id,
                 alertname=alertname,
@@ -259,7 +313,7 @@ class RemediationService:
             )
 
         if self.settings.dry_run:
-            logger.info("DRY_RUN enabled: would restart container", extra=log_ctx)
+            logger.info("DRY_RUN enabled: would evaluate guard and restart container", extra=log_ctx)
             return ActionOutcome(
                 correlation_id=correlation_id,
                 alertname=alertname,
@@ -269,6 +323,28 @@ class RemediationService:
                 result="dry_run",
                 detail=f"Would restart container '{container_name}'",
                 dry_run=True,
+            )
+
+        uptime = self._extract_running_uptime_seconds(container)
+        decision = self.guard.evaluate(container_name, container_uptime_seconds=uptime)
+        if not decision.allowed:
+            logger.warning(
+                "CrashLoopGuard blocked restart attempt",
+                extra={
+                    **log_ctx,
+                    "guard_reason": decision.reason,
+                    "retry_after_seconds": round(decision.retry_after_seconds, 1),
+                },
+            )
+            return ActionOutcome(
+                correlation_id=correlation_id,
+                alertname=alertname,
+                status=alert_status,
+                container=container_name,
+                action="restart",
+                result=decision.reason,
+                detail=decision.detail,
+                dry_run=False,
             )
 
         try:
@@ -286,7 +362,11 @@ class RemediationService:
                 dry_run=False,
             )
 
-        logger.info("Successfully restarted container", extra=log_ctx)
+        backoff = self.guard.record_restart(container_name)
+        logger.info(
+            "Successfully restarted container",
+            extra={**log_ctx, "next_backoff_seconds": backoff},
+        )
         return ActionOutcome(
             correlation_id=correlation_id,
             alertname=alertname,
@@ -294,7 +374,6 @@ class RemediationService:
             container=container_name,
             action="restart",
             result="success",
-            detail=f"Restarted container '{container_name}'",
+            detail=f"Restarted container '{container_name}' (backoff: {backoff:.0f}s)",
             dry_run=False,
         )
-
