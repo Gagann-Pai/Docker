@@ -1,0 +1,22 @@
+# Optional loopback-only debug ports override.
+# Usage: docker compose -f docker-compose.yml -f docker-compose.debug.yml up -d
+services:
+  cadvisor:
+    ports:
+      - "127.0.0.1:8081:8080"
+
+  prometheus:
+    ports:
+      - "127.0.0.1:9090:9090"
+
+  alertmanager:
+    ports:
+      - "127.0.0.1:9093:9093"
+
+  remediation-engine:
+    ports:
+      - "127.0.0.1:8000:8000"
+
+  grafana:
+    ports:
+      - "127.0.0.1:3000:3000"
