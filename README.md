@@ -5,7 +5,7 @@
 [![Python 3.12](https://img.shields.io/badge/Python-3.12.15-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![Docker Compose](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)](docker-compose.yml)
 
-An end-to-end self-healing observability pipeline for Docker environments that eliminates silent container failures, resource exhaustion, and high MTTR. Instead of stopping at passive dashboards or human alert fatigue, **cAdvisor**, **Prometheus**, and **Alertmanager** continuously monitor container health and route actionable alerts to a guarded **Python FastAPI Auto-Remediation Engine** that executes safe, bounded recovery actions directly against the Docker Engine API.
+An end-to-end self-healing observability platform for Docker environments—now unified behind a single-entry **Self-Healing Control Center** web portal (`http://localhost:8080`). Rather than juggling separate dashboards and ports, an Nginx gateway serves a zero-build dark-mode Control Center alongside subpath-routed **Grafana**, **Prometheus**, and **Alertmanager**, backed by a guarded **Python FastAPI Auto-Remediation Engine**.
 
 ---
 
@@ -13,57 +13,69 @@ An end-to-end self-healing observability pipeline for Docker environments that e
 
 ```mermaid
 flowchart LR
-    C["cAdvisor<br/>(Metric Extraction)"] -->|Scrapes /metrics| P["Prometheus<br/>(TSDB & Alert Rules)"]
-    P -->|Visualizes| G["Grafana<br/>(Provisioned Dashboards)"]
-    P -->|Firing & Resolved Alerts| A["Alertmanager<br/>(HTTP Routing)"]
-    A -->|POST /webhook| R["Python FastAPI<br/>(Auto-Remediation Engine)"]
-    R -->|Scrapes /metrics| P
+    U["Browser<br/>http://localhost:8080"] --> N["Nginx Portal<br/>(Single Entry Point)"]
+    N -->|/| UI["Control Center UI<br/>(HTML/CSS/JS + Chart.js)"]
+    N -->|/api/| R["FastAPI Remediation Engine<br/>(Auth + CrashLoopGuard + Chaos)"]
+    N -->|/grafana/| G["Grafana<br/>(Embedded Dashboards)"]
+    N -->|/prometheus/| P["Prometheus<br/>(TSDB & Alert Rules)"]
+    N -->|/alertmanager/| A["Alertmanager<br/>(HTTP Routing)"]
+
+    C["cAdvisor<br/>(Internal Metrics)"] -->|Scrapes| P
+    P -->|Queries| G
+    P -->|Firing Alerts| A
+    A -->|POST /webhook| R
+    R -->|Queries| P
+    R -->|Queries| A
     R -->|Guarded Docker SDK| D["Docker Daemon<br/>(/var/run/docker.sock)"]
 ```
 
-See also the vector diagram in [docs/architecture.svg](docs/architecture.svg).
-
----
-
-## Features
-
-- **Real-Time Container Telemetry**: Continuous CPU, memory working set vs. limit, network I/O, filesystem I/O, and container freshness metrics via `ghcr.io/google/cadvisor:v0.61.1`.
-- **Provisioned Grafana Dashboards (As Code)**: Two dark-themed dashboards provisioned automatically on startup—**Docker Container Overview** and **Auto-Remediation**—with zero manual clicking.
-- **Automated Alerting Pipeline**: Prometheus rules (`ContainerDown`, `HighCPU`, `HighMemory`, `ContainerOOMOrRestart`, `HighDiskIO`) routed through Alertmanager with `send_resolved: true`.
-- **Guarded Auto-Remediation Engine**:
-  - Opt-in only (`autoheal.enable=true` label required).
-  - Hardcoded + label-based protection for the monitoring stack itself.
-  - `DRY_RUN` mode for safe staging verification.
-  - Structured JSON logging with per-webhook `correlation_id`.
-- **CrashLoopBackOff Guard**: Sliding-window restart limit (`MAX_RESTARTS`), exponential backoff, automatic quarantine state (`remediation_quarantined_containers`), JSON state persistence, and cooldown / stability auto-reset.
-- **Safe Log & Resource Pruning**: `json-file` log rotation (`max-size` / `max-file`) across all services plus `SafeDockerPruner` for stopped non-protected containers and dangling images only (never touches volumes or running containers).
-- **Bounded Chaos & Demo Suite**: Five resource-capped demo targets behind `--profile demo` with `Makefile` and `scripts/*.sh` chaos drills.
+See also [docs/architecture.svg](docs/architecture.svg).
 
 ---
 
 ## Quick Start
 
 ```bash
-git clone https://github.com/Gagann-Pai/Docker.git && cd Docker
 cp .env.example .env
 docker compose up -d
 ```
 
-Wait ~20–30 seconds for healthchecks to pass, then open **Grafana** at `http://localhost:3000` (default credentials in `.env`).
+Open **`http://localhost:8080`** and sign in with `PORTAL_ADMIN_USER` / `PORTAL_ADMIN_PASSWORD` from `.env` (default in `.env.example`: `admin` / `ChangeMe-Portal-Admin-2026!`).
 
 ---
 
-## Service Ports
+## Control Center Pages
 
-All host ports are configurable in `.env`:
+- **Login**: Session cookie (`HttpOnly`, `SameSite=Lax`) authentication with sliding-window rate limiting (`429 Retry-After` after repeated failures).
+- **Overview**: Clickable KPI cards (Running Containers, Alerts Firing, Remediations 24h, Quarantined), 30-minute Chart.js CPU/Memory trend charts, and recent remediation actions.
+- **Containers & Detail View**: Filterable fleet table (state, CPU %, memory %, uptime, `autoheal.enable` / `demo` / `protected` badges). Click any row for per-container 30m charts, alerts, and remediation history.
+- **Alerts**: Firing and resolved alerts from Alertmanager with severity and `remediation` labels.
+- **Remediation History**: Filterable audit log (`container`, `action`, `result`, search) from the engine.
+- **Quarantine**: Tracked CrashLoopGuard containers with a one-click **Release** button.
+- **Dashboards**: Provisioned Grafana dashboards (`Docker Container Overview`, `Auto-Remediation`) embedded via iframe with tab switching.
+- **Demo Lab**: Interactive chaos triggers (`kill`, `cpu`, `memory`, `crashloop`, `logs`, `clean`) restricted strictly to `demo=true` containers with live target status and execution feed.
+- **Settings & About**: `DRY_RUN` indicator, version (`v2.0.0`), CrashLoopGuard parameters, live green/red service health grid, and Prometheus scrape targets.
 
-| Service | Default Port | Env Variable | Purpose |
-| :--- | :--- | :--- | :--- |
-| **Grafana** | `3000` | `GRAFANA_PORT` | Dashboards (`Docker Container Overview`, `Auto-Remediation`) |
-| **cAdvisor** | `8080` | `CADVISOR_PORT` | Container cgroup & resource metrics UI / `/metrics` |
-| **Prometheus** | `9090` | `PROMETHEUS_PORT` | TSDB, PromQL explorer, targets, alert rules |
-| **Alertmanager** | `9093` | `ALERTMANAGER_PORT` | Alert grouping, routing, and webhook delivery |
-| **Remediation Engine** | `8000` | `REMEDIATION_PORT` | FastAPI endpoints (`/webhook`, `/health`, `/metrics`, `/history`, `/quarantine`, `/prune`) |
+---
+
+## Service Ports & Network Isolation
+
+By default, **only `${PORTAL_PORT:-8080}` is published** on the host. All backend services (`cadvisor`, `prometheus`, `alertmanager`, `grafana`, `remediation-engine`) communicate exclusively on the internal `monitoring` Docker network (`expose` only).
+
+| Route / Service | URL (Single Entry Point) | Upstream Container |
+| :--- | :--- | :--- |
+| **Control Center Portal** | `http://localhost:8080/` | `portal` (Nginx `1.27.5-alpine`) |
+| **Portal REST API** | `http://localhost:8080/api/` | `remediation-engine:8000` |
+| **Grafana** | `http://localhost:8080/grafana/` | `grafana:3000` |
+| **Prometheus** | `http://localhost:8080/prometheus/` | `prometheus:9090` |
+| **Alertmanager** | `http://localhost:8080/alertmanager/` | `alertmanager:9093` |
+
+For local debugging with direct loopback-only backend ports (`127.0.0.1`), use [docker-compose.debug.yml](docker-compose.debug.yml):
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.debug.yml up -d
+# or: make up-debug
+```
 
 ---
 
@@ -71,11 +83,11 @@ All host ports are configurable in `.env`:
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
-| `CADVISOR_PORT` | `8080` | Host port mapped to cAdvisor |
-| `PROMETHEUS_PORT` | `9090` | Host port mapped to Prometheus |
-| `ALERTMANAGER_PORT` | `9093` | Host port mapped to Alertmanager |
-| `GRAFANA_PORT` | `3000` | Host port mapped to Grafana |
-| `REMEDIATION_PORT` | `8000` | Host port mapped to Remediation Engine |
+| `PORTAL_PORT` | `8080` | Single public host port mapped to `portal` |
+| `PORTAL_ADMIN_USER` | `admin` | Portal login username |
+| `PORTAL_ADMIN_PASSWORD` | `ChangeMe-Portal-Admin-2026!` | Portal login password (change before production use) |
+| `PORTAL_SESSION_SECRET` | *(generated if empty)* | HMAC-SHA256 signing key for `portal_session` cookies |
+| `WEBHOOK_SHARED_SECRET` | *(empty)* | Optional `X-Webhook-Secret` header enforced on internal `/webhook` |
 | `PROMETHEUS_RETENTION_TIME` | `15d` | Prometheus TSDB retention window |
 | `GRAFANA_ADMIN_USER` | `admin` | Grafana admin username |
 | `GRAFANA_ADMIN_PASSWORD` | `changeme-grafana-admin` | Grafana admin password |
@@ -96,56 +108,47 @@ All host ports are configurable in `.env`:
 
 ## Demo Walkthrough
 
-All intentionally faulty workloads live behind Docker Compose profile `demo` and enforce strict CPU, memory, and PID limits so they cannot destabilize the host:
+Trigger chaos scenarios directly from the **Demo Lab** page at `http://localhost:8080/#demo-lab`, or from the CLI:
 
 ```bash
-# 1. Start core stack + healthy demo-nginx
-make demo
-
-# 2. Simulate silent failure (stops demo-nginx; engine auto-restarts it within ~60s)
-make chaos-kill
-
-# 3. Trigger bounded CPU, memory, crashloop quarantine, or log-spam drills
-make chaos-cpu
-make chaos-mem
-make chaos-crashloop
-make chaos-logs
-
-# 4. Remove all demo containers while keeping the monitoring stack running
-make demo-clean
+make demo              # Starts core stack + portal + bounded demo-nginx
+make chaos-kill        # Stops demo-nginx and verifies auto-restart (~55s)
+make chaos-cpu         # Starts bounded CPU burner (1.0 CPU, 64 MiB)
+make chaos-mem         # Starts bounded memory leaker (128 MiB limit)
+make chaos-crashloop   # Starts always-crashing container to demonstrate quarantine
+make chaos-logs        # Starts bounded log spammer + internal dry-run prune check
+make demo-clean        # Removes demo containers while keeping monitoring running
 ```
 
 ---
 
 ## Safety Design
 
-1. **Opt-In Only**: Containers are ignored unless explicitly labeled `autoheal.enable=true`.
-2. **Protected Monitoring Stack**: `cadvisor`, `prometheus`, `alertmanager`, `grafana`, and `remediation-engine`—as well as any container with `autoheal.protected=true` or matching compose service names—are never restarted or pruned, even if mislabeled with `autoheal.enable=true`.
-3. **CrashLoop Guard**: Prevents infinite restart loops by enforcing exponential backoff and transitioning repeat offenders into a `quarantined` state (`remediation_quarantined_containers`).
-4. **What Safe Pruning Deletes (and Does Not Delete)**:
-   - **Deleted**: Stopped/exited non-protected containers older than `PRUNE_UNTIL_HOURS`, plus dangling (`untagged`) images.
-   - **Never Deleted**: Running containers, tagged images, protected monitoring containers, or **any Docker volumes** (`volumes.prune()` is never called).
-   - **Log Rotation**: All Compose services configure `json-file` with `max-size: "10m"` and `max-file: "3"` (`2m` / `2` on `demo-log-spammer`).
+1. **Opt-In Remediation**: Containers are ignored unless explicitly labeled `autoheal.enable=true`.
+2. **Monitoring Stack Protection**: `portal`, `cadvisor`, `prometheus`, `alertmanager`, `grafana`, and `remediation-engine` (plus `autoheal.protected=true`) can never be restarted, pruned, or targeted by chaos actions.
+3. **Bounded Demo Lab**: `POST /api/chaos/{scenario}` refuses to act on any container lacking `demo=true` (`403 Forbidden`) and enforces strict CPU, memory, and PID limits.
+4. **CrashLoop Guard**: Prevents restart loops with exponential backoff and quarantine (`remediation_quarantined_containers`).
+5. **Safe Pruning**: `SafeDockerPruner` deletes only stopped non-protected containers older than `PRUNE_UNTIL_HOURS` and dangling images—never running containers, tagged images, or volumes.
+6. **Portal Security**: All `/api/*` endpoints (except `/api/login` and `/api/logout`) require a signed `HttpOnly`, `SameSite=Lax` cookie; login attempts are rate-limited; the frontend escapes all rendered values using safe DOM text APIs (no `innerHTML`); `/webhook` remains internal to the Docker network.
 
 ---
 
 ## Troubleshooting
 
 ### Docker Desktop (WSL2) vs. Linux Docker Engine
-- **cAdvisor behavior on Docker Desktop WSL2**: On WSL2, cAdvisor may emit both host root cgroup series (`name=""`) and stale entries for recently recreated containers for a few minutes. All PromQL expressions in [alerts.yml](prometheus/rules/alerts.yml) and the Grafana dashboards filter `name!=""` and aggregate `by (name)` (`max by (name)` for `container_last_seen`) to prevent false alerts.
+- **cAdvisor on WSL2**: cAdvisor may emit host root cgroup series (`name=""`) and keep stale series briefly after container recreation. All PromQL rules and portal queries filter `name!=""` and aggregate `by (name)`.
 - **`/var/run/docker.sock` Permissions**:
-  - On **Docker Desktop WSL2**, `/var/run/docker.sock` inside Linux containers is typically owned by `root:root` (`0:0`, mode `0660`), so the default `DOCKER_GID=0` allows the non-root `appuser` (`uid=10001`) to connect via `group_add`.
-  - On **Linux hosts**, `/var/run/docker.sock` is usually owned by the `docker` group (for example GID `998` or `999`). Set `DOCKER_GID=$(stat -c '%g' /var/run/docker.sock)` in `.env` before running `docker compose up -d`.
-- **Missing cAdvisor container `name` labels**: Ensure cAdvisor has `/var/run:/var/run:ro`, `/var/lib/docker/:/var/lib/docker:ro`, and `privileged: true` so it can resolve container metadata from the Docker runtime.
+  - On **Docker Desktop WSL2**, `/var/run/docker.sock` is owned by `0:0` (`0660`), so `DOCKER_GID=0` works out of the box for non-root `appuser` (`uid=10001`).
+  - On **Linux hosts**, set `DOCKER_GID=$(stat -c '%g' /var/run/docker.sock)` in `.env` before `docker compose up -d`.
+- **Grafana iframe login**: `/grafana/` allows same-origin embedding (`GF_SECURITY_ALLOW_EMBEDDING=true`, `GF_SECURITY_COOKIE_SAMESITE=lax`) with the normal Grafana login form intact (`GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD`).
 
 ---
 
 ## Roadmap
 
-Future enhancements aligned with the project proposal:
-- **Alt 1 — System Diagnostics Tool**: Host-level Linux diagnostics (CPU, RAM, disk, systemd services) with forensic process snapshots captured prior to remediation.
-- **Alt 2 — Backup & Recovery System**: Automated integrity-checked volume/config archives with pre-backup ransomware guardrails and audit trails.
-- **Notification Fan-Out & Multi-Host Support**: Optional Slack/Discord/PagerDuty notifications alongside remediation webhooks and multi-node agent coordination.
+- **Alt 1 — System Diagnostics Tool**: Host-level Linux diagnostics with forensic process snapshots captured prior to remediation.
+- **Alt 2 — Backup & Recovery System**: Automated integrity-checked volume/config archives with pre-backup ransomware guardrails.
+- **Notification Fan-Out & Multi-Host Support**: Optional Slack/PagerDuty notifications and multi-node agent coordination.
 
 ---
 

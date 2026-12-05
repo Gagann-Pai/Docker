@@ -133,10 +133,10 @@ def login(
     client_ip = _client_ip(request)
     allowed, retry_after = auth.check_rate_limit(client_ip)
     if not allowed:
-        response.headers["Retry-After"] = str(int(retry_after))
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail=f"Too many failed login attempts. Try again in {int(retry_after)}s.",
+            headers={"Retry-After": str(int(retry_after))},
         )
 
     if not auth.verify_credentials(payload.username, payload.password):

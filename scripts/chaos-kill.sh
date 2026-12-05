@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-PORT="${REMEDIATION_PORT:-8000}"
+PORT="${PORTAL_PORT:-8080}"
 echo "[chaos-kill] Ensuring demo-nginx is running..."
 docker compose --profile demo up -d demo-nginx
 sleep 15
@@ -15,8 +15,7 @@ for i in $(seq 1 18); do
   echo "  Check $i/18: demo-nginx status = $status"
   if [ "$status" = "running" ]; then
     echo "[chaos-kill] SUCCESS: demo-nginx was automatically restarted!"
-    curl -fsS "http://localhost:${PORT}/history?limit=3" || true
-    echo ""
+    echo "[chaos-kill] Inspect history at http://localhost:${PORT}/#history"
     exit 0
   fi
   sleep 5
@@ -25,4 +24,3 @@ done
 echo "[chaos-kill] Timed out waiting for auto-restart. Inspecting remediation-engine logs:"
 docker logs --tail 20 remediation-engine
 exit 1
-
