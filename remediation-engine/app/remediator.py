@@ -46,6 +46,7 @@ class RemediationService:
         self.pruner = pruner or SafeDockerPruner(prune_until_hours=settings.prune_until_hours)
         self._lock = threading.Lock()
         self._history: deque[ActionOutcome] = deque(maxlen=settings.history_limit)
+        self._tracked_alerts: dict[tuple[str, str], dict[str, Any]] = {}
         self.metrics.set_quarantined_count(self.guard.quarantined_count())
 
     def get_docker_client(self) -> docker.DockerClient:
@@ -90,6 +91,13 @@ class RemediationService:
             items = list(self._history)
         items.reverse()
         return items[: max(1, limit)]
+
+    def get_tracked_alerts(self) -> list[dict[str, Any]]:
+        """Return latest known firing and resolved alert states."""
+        with self._lock:
+            alerts = list(self._tracked_alerts.values())
+        alerts.sort(key=lambda item: str(item.get("updated_at", "")), reverse=True)
+        return alerts
 
     def get_guard_snapshot(self) -> dict[str, dict[str, Any]]:
         """Return current CrashLoopGuard state and refresh the quarantined gauge."""
@@ -166,6 +174,19 @@ class RemediationService:
             severity=severity,
             container=container_name or "unknown",
         )
+        with self._lock:
+            self._tracked_alerts[(alertname, container_name or "unknown")] = {
+                "alertname": alertname,
+                "status": alert.status,
+                "severity": severity,
+                "remediation": requested_action,
+                "container": container_name or "unknown",
+                "summary": alert.annotations.get("summary", ""),
+                "description": alert.annotations.get("description", ""),
+                "startsAt": alert.startsAt,
+                "endsAt": alert.endsAt,
+                "updated_at": datetime.now(tz=timezone.utc).isoformat(),
+            }
 
         log_ctx = {
             "correlation_id": correlation_id,

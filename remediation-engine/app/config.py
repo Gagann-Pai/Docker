@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import json
 import logging
+import secrets
 import sys
 from datetime import datetime, timezone
 from typing import Any
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -21,6 +22,7 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    app_version: str = Field(default="2.0.0", description="Application release version")
     log_level: str = Field(
         default="INFO",
         description="Logging level (DEBUG, INFO, WARNING, ERROR)",
@@ -33,6 +35,7 @@ class Settings(BaseSettings):
         "alertmanager",
         "grafana",
         "remediation-engine",
+        "portal",
     )
     protected_services: tuple[str, ...] = (
         "cadvisor",
@@ -40,10 +43,11 @@ class Settings(BaseSettings):
         "alertmanager",
         "grafana",
         "remediation-engine",
+        "portal",
     )
     history_limit: int = Field(default=200, ge=10, le=5000)
 
-    # CrashLoop guard settings (used in feature/05-crashloop-guard)
+    # CrashLoop guard settings
     max_restarts: int = Field(default=3, ge=1, le=50)
     restart_window_seconds: int = Field(default=300, ge=10)
     backoff_base_seconds: int = Field(default=15, ge=1)
@@ -52,8 +56,33 @@ class Settings(BaseSettings):
     stable_reset_seconds: int = Field(default=600, ge=10)
     state_file_path: str = Field(default="/data/guard_state.json")
 
-    # Pruning settings (used in feature/06-log-and-resource-pruning)
+    # Pruning settings
     prune_until_hours: int = Field(default=1, ge=0)
+
+    # Portal authentication & session settings
+    portal_admin_user: str = Field(default="admin")
+    portal_admin_password: str = Field(default="ChangeMe-Portal-Admin-2026!")
+    portal_session_secret: str = Field(default="")
+    portal_session_ttl_seconds: int = Field(default=43200, ge=60)
+    portal_cookie_secure: bool = Field(default=False)
+    login_rate_limit_attempts: int = Field(default=5, ge=1, le=100)
+    login_rate_limit_window_seconds: int = Field(default=60, ge=5, le=3600)
+
+    # Optional shared secret for Alertmanager webhook (internal network only by default)
+    webhook_shared_secret: str = Field(default="")
+
+    # Internal Docker network URLs for observability queries
+    prometheus_base_url: str = Field(default="http://prometheus:9090/prometheus")
+    alertmanager_base_url: str = Field(default="http://alertmanager:9093/alertmanager")
+    cadvisor_base_url: str = Field(default="http://cadvisor:8080")
+    grafana_base_url: str = Field(default="http://grafana:3000/grafana")
+    portal_base_url: str = Field(default="http://portal")
+
+    @model_validator(mode="after")
+    def _ensure_session_secret(self) -> Settings:
+        if not self.portal_session_secret.strip():
+            self.portal_session_secret = secrets.token_urlsafe(32)
+        return self
 
 
 class JsonLogFormatter(logging.Formatter):
