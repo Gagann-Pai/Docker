@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Self-Healing Control Center</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <!-- Login View -->
+  <div id="login-view" class="login-shell hidden">
+    <div class="login-card">
+      <div class="brand-row">
+        <img src="/favicon.svg" alt="" class="brand-icon">
+        <div>
+          <h1>Self-Healing Control Center</h1>
+          <p class="muted">Docker Monitoring, Alerting &amp; Auto-Remediation</p>
+        </div>
+      </div>
+      <form id="login-form" class="login-form">
+        <label for="login-username">Username</label>
+        <input id="login-username" name="username" type="text" autocomplete="username" required placeholder="admin">
+
+        <label for="login-password">Password</label>
+        <input id="login-password" name="password" type="password" autocomplete="current-password" required placeholder="Enter portal password">
+
+        <div id="login-error" class="alert-banner error hidden" role="alert"></div>
+        <button id="login-submit" type="submit" class="btn btn-primary btn-full">Sign In</button>
+      </form>
+      <p class="login-hint muted">Credentials are configured via <code>PORTAL_ADMIN_USER</code> and <code>PORTAL_ADMIN_PASSWORD</code> in <code>.env</code>.</p>
+    </div>
+  </div>
+
+  <!-- Authenticated Portal Shell -->
+  <div id="app-shell" class="app-shell hidden">
+    <aside id="sidebar" class="sidebar">
+      <div class="sidebar-header">
+        <img src="/favicon.svg" alt="" class="brand-icon">
+        <div class="brand-text">
+          <span class="brand-title">Control Center</span>
+          <span class="brand-sub">Auto-Remediation v2.0</span>
+        </div>
+        <button id="sidebar-close" class="icon-btn mobile-only" aria-label="Close navigation">&times;</button>
+      </div>
+
+      <nav class="nav-list" aria-label="Primary Navigation">
+        <a href="#overview" class="nav-link" data-page="overview">Overview</a>
+        <a href="#containers" class="nav-link" data-page="containers">Containers</a>
+        <a href="#alerts" class="nav-link" data-page="alerts">Alerts <span id="nav-alert-badge" class="pill pill-neutral">0</span></a>
+        <a href="#history" class="nav-link" data-page="history">Remediation History</a>
+        <a href="#quarantine" class="nav-link" data-page="quarantine">Quarantine <span id="nav-quarantine-badge" class="pill pill-neutral">0</span></a>
+        <a href="#dashboards" class="nav-link" data-page="dashboards">Dashboards</a>
+        <a href="#demo-lab" class="nav-link" data-page="demo-lab">Demo Lab</a>
+        <a href="#settings" class="nav-link" data-page="settings">Settings &amp; About</a>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="tool-links-label">Direct Subpath UIs</div>
+        <div class="tool-links">
+          <a href="/grafana/" target="_blank" rel="noopener">Grafana</a>
+          <a href="/prometheus/" target="_blank" rel="noopener">Prometheus</a>
+          <a href="/alertmanager/" target="_blank" rel="noopener">Alertmanager</a>
+        </div>
+        <button id="logout-btn" class="btn btn-ghost btn-full" type="button">Sign Out</button>
+      </div>
+    </aside>
+
+    <div class="main-area">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="sidebar-toggle" class="icon-btn mobile-only" aria-label="Open navigation">&#9776;</button>
+          <h2 id="page-title">Overview</h2>
+        </div>
+        <div class="topbar-right">
+          <span id="dry-run-badge" class="pill pill-neutral hidden">DRY_RUN</span>
+          <span id="refresh-status" class="refresh-indicator">
+            <span class="dot"></span>
+            <span id="refresh-text">Auto-refresh 5s</span>
+          </span>
+          <button id="refresh-now-btn" class="btn btn-secondary btn-sm" type="button">Refresh</button>
+          <span id="user-badge" class="user-chip"></span>
+        </div>
+      </header>
+
+      <main id="page-content" class="page-content">
+        <div id="global-error" class="alert-banner error hidden" role="alert"></div>
+        <div id="view-container"></div>
+      </main>
+    </div>
+  </div>
+
+  <script src="/vendor/chart.umd.min.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>
